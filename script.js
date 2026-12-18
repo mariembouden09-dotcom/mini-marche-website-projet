@@ -1,19 +1,32 @@
+/*
+ * script.js — partie JavaScript (côté navigateur)
+ * - mode sombre
+ * - recherche instantanée dans les produits affichés
+ * - panier enregistré dans le localStorage
+ * - envoi du panier à commander.php
+ * - onglets Inscription / Connexion de compte.php
+ * (L'inscription et la connexion sont maintenant faites en PHP, plus en JavaScript.)
+ */
+
+// Le panier : tableau d'objets {id, name, price, quantity}
 let cart = JSON.parse(localStorage.getItem("cart")) || [];
+
+// Les anciens paniers (version HTML) n'avaient pas d'id : on les retire
+cart = cart.filter((item) => item.id);
 
 document.addEventListener("DOMContentLoaded", () => {
   const searchInput = document.getElementById("search");
   const modeToggle = document.getElementById("modeToggle");
   const cards = document.querySelectorAll(".product-card");
-  const productsSections = document.querySelectorAll(".products, .section-block");
-  const favBtn = document.getElementById("favBtn");
+  const productsSections = document.querySelectorAll(".products");
   const clearCartBtn = document.getElementById("clear-cart");
+  const formCommande = document.getElementById("form-commande");
 
-  const savedTheme = localStorage.getItem("theme");
-  if (savedTheme === "dark" && modeToggle) {
+  // ----- Mode sombre (mémorisé dans le localStorage) -----
+  if (localStorage.getItem("theme") === "dark" && modeToggle) {
     document.body.classList.add("dark-mode");
     modeToggle.textContent = "☀️";
   }
-
   if (modeToggle) {
     modeToggle.addEventListener("click", () => {
       document.body.classList.toggle("dark-mode");
@@ -23,74 +36,83 @@ document.addEventListener("DOMContentLoaded", () => {
     });
   }
 
-  let favActive = localStorage.getItem("fav") === "true";
-  if (favBtn) {
-    if (favActive) favBtn.classList.add("active-fav");
-
-    favBtn.addEventListener("click", () => {
-      favActive = !favActive;
-      localStorage.setItem("fav", favActive);
-      favBtn.classList.toggle("active-fav");
-    });
-  }
-
+  // ----- Recherche : on cache les cartes dont le nom ne contient pas le texte -----
   if (searchInput) {
     searchInput.addEventListener("input", () => {
       const value = searchInput.value.trim().toLowerCase();
 
       productsSections.forEach((section) => {
-        const sectionCards = section.querySelectorAll(".product-card");
         let sectionHasVisible = false;
-
-        sectionCards.forEach((card) => {
+        section.querySelectorAll(".product-card").forEach((card) => {
           const title = card.querySelector("h3")?.textContent.toLowerCase() || "";
-          const meta = card.querySelector(".product-meta")?.textContent.toLowerCase() || "";
-          const match = title.includes(value) || meta.includes(value);
-
-          card.style.display = match || value === "" ? "block" : "none";
-          if (match || value === "") sectionHasVisible = true;
+          const match = value === "" || title.includes(value);
+          card.style.display = match ? "block" : "none";
+          if (match) sectionHasVisible = true;
         });
-
-        if (section.classList.contains("products") || section.classList.contains("section-block")) {
-          section.style.display = sectionHasVisible || value === "" ? "" : "none";
-        }
+        section.style.display = sectionHasVisible || value === "" ? "" : "none";
       });
     });
   }
 
+  // ----- Animation d'apparition des cartes -----
   const observer = new IntersectionObserver((entries) => {
     entries.forEach((entry) => {
       if (entry.isIntersecting) entry.target.classList.add("show");
     });
   }, { threshold: 0.15 });
-
   cards.forEach((card) => observer.observe(card));
 
+  // ----- Bouton « Ajouter au panier » -----
   cards.forEach((card) => {
     const button = card.querySelector(".card-btn");
-    if (button) {
-      button.addEventListener("click", () => {
-        const name = card.dataset.name;
-        const price = parseFloat(card.dataset.price);
-        const existingProduct = cart.find((item) => item.name === name);
+    if (!button || button.disabled) return;
 
-        if (existingProduct) {
-          existingProduct.quantity += 1;
-        } else {
-          cart.push({ name, price, quantity: 1 });
-        }
+    button.addEventListener("click", () => {
+      const id = parseInt(card.dataset.id);
+      const name = card.dataset.name;
+      const price = parseFloat(card.dataset.price);
+      const stock = parseInt(card.dataset.stock);
+      const existing = cart.find((item) => item.id === id);
+      const quantity = existing ? existing.quantity : 0;
 
-        saveCart();
-        updateCart();
-      });
-    }
+      if (quantity + 1 > stock) {
+        alert("Stock insuffisant : il reste " + stock + " « " + name + " ».");
+        return;
+      }
+
+      if (existing) {
+        existing.quantity += 1;
+      } else {
+        cart.push({ id, name, price, quantity: 1 });
+      }
+      saveCart();
+      updateCart();
+
+      // Petit retour visuel sur le bouton
+      button.textContent = "✔ Ajouté";
+      setTimeout(() => (button.textContent = "Ajouter au panier"), 800);
+    });
   });
 
+  // ----- Vider le panier -----
   if (clearCartBtn) {
     clearCartBtn.addEventListener("click", () => {
       cart = [];
       saveCart();
       updateCart();
+    });
+  }
+
+  // ----- Passer la commande : on met le panier (JSON) dans le champ caché -----
+  if (formCommande) {
+    formCommande.addEventListener("submit", (event) => {
+      if (cart.length === 0) {
+        event.preventDefault();
+        alert("Votre panier est vide.");
+        return;
+      }
+      const data = cart.map((item) => ({ id: item.id, quantity: item.quantity }));
+      document.getElementById("panier-json").value = JSON.stringify(data);
     });
   }
 
@@ -101,13 +123,7 @@ function saveCart() {
   localStorage.setItem("cart", JSON.stringify(cart));
 }
 
-function scrollToCart() {
-  const cartSection = document.querySelector(".cart-section");
-  if (cartSection) {
-    cartSection.scrollIntoView({ behavior: "smooth" });
-  }
-}
-
+// Affiche le contenu du panier, le nombre d'articles et le total
 function updateCart() {
   const cartItemsContainer = document.getElementById("cart-items");
   const cartCount = document.getElementById("cart-count");
@@ -126,22 +142,31 @@ function updateCart() {
     if (cartItemsContainer) {
       const cartItem = document.createElement("div");
       cartItem.classList.add("cart-item");
-      cartItem.innerHTML = `
-        <div class="cart-item-info">
-          <h4>${item.name}</h4>
-          <p>${item.price} DH x ${item.quantity}</p>
-        </div>
-        <div class="cart-item-actions">
-          <button class="qty-btn" onclick="changeQty(${index}, -1)">-</button>
-          <span>${item.quantity}</span>
-          <button class="qty-btn" onclick="changeQty(${index}, 1)">+</button>
-          <button class="remove-btn" onclick="removeItem(${index})">Supprimer</button>
-        </div>
-      `;
+
+      const info = document.createElement("div");
+      info.classList.add("cart-item-info");
+      const title = document.createElement("h4");
+      title.textContent = item.name;            // textContent : pas d'injection HTML
+      const detail = document.createElement("p");
+      detail.textContent = item.price + " DH x " + item.quantity;
+      info.append(title, detail);
+
+      const actions = document.createElement("div");
+      actions.classList.add("cart-item-actions");
+      actions.innerHTML = `
+        <button class="qty-btn" onclick="changeQty(${index}, -1)">-</button>
+        <span>${item.quantity}</span>
+        <button class="qty-btn" onclick="changeQty(${index}, 1)">+</button>
+        <button class="remove-btn" onclick="removeItem(${index})">Supprimer</button>`;
+
+      cartItem.append(info, actions);
       cartItemsContainer.appendChild(cartItem);
     }
   });
 
+  if (cartItemsContainer && cart.length === 0) {
+    cartItemsContainer.innerHTML = '<p class="vide">Votre panier est vide.</p>';
+  }
   if (cartCount) cartCount.textContent = totalItems;
   if (cartTotal) cartTotal.textContent = totalPrice.toFixed(2);
   if (cartBadge) cartBadge.textContent = totalItems;
@@ -160,82 +185,11 @@ function removeItem(index) {
   saveCart();
   updateCart();
 }
+
+// Onglets Inscription / Connexion (compte.php)
 function showTab(tabId, btn) {
-  const tabs = document.querySelectorAll(".tab-content");
-  const tabButtons = document.querySelectorAll(".tab-btn");
-
-  tabs.forEach(tab => tab.classList.remove("active-tab"));
-  tabButtons.forEach(button => button.classList.remove("active"));
-
+  document.querySelectorAll(".tab-content").forEach((tab) => tab.classList.remove("active-tab"));
+  document.querySelectorAll(".tab-btn").forEach((b) => b.classList.remove("active"));
   document.getElementById(tabId).classList.add("active-tab");
   btn.classList.add("active");
 }
-
-function animateStatus(message) {
-  const status = document.getElementById("accountStatus");
-  if (!status) return;
-
-  status.classList.remove("show-status");
-  void status.offsetWidth;
-  status.textContent = message;
-  status.classList.add("show-status");
-}
-
-function registerUser() {
-  const name = document.getElementById("registerName")?.value.trim();
-  const email = document.getElementById("registerEmail")?.value.trim();
-  const password = document.getElementById("registerPassword")?.value.trim();
-
-  if (!name || !email || !password) {
-    animateStatus("Remplis tous les champs.");
-    return;
-  }
-
-  const user = { name, email, password };
-  localStorage.setItem("user", JSON.stringify(user));
-  localStorage.setItem("connected", "true");
-
-  animateStatus("Inscription réussie ✅");
-  updateWelcomeMessage();
-
-  document.getElementById("registerName").value = "";
-  document.getElementById("registerEmail").value = "";
-  document.getElementById("registerPassword").value = "";
-}
-
-function loginUser() {
-  const email = document.getElementById("loginEmail")?.value.trim();
-  const password = document.getElementById("loginPassword")?.value.trim();
-
-  const user = JSON.parse(localStorage.getItem("user"));
-
-  if (user && user.email === email && user.password === password) {
-    localStorage.setItem("connected", "true");
-    animateStatus("Connexion réussie ✅");
-    updateWelcomeMessage();
-  } else {
-    animateStatus("Email ou mot de passe incorrect ❌");
-  }
-}
-
-function logoutUser() {
-  localStorage.removeItem("connected");
-  animateStatus("Déconnexion réussie.");
-  updateWelcomeMessage();
-}
-
-function updateWelcomeMessage() {
-  const welcome = document.getElementById("welcomeMessage");
-  const user = JSON.parse(localStorage.getItem("user"));
-  const connected = localStorage.getItem("connected");
-
-  if (!welcome) return;
-
-  if (user && connected === "true") {
-    welcome.textContent = "Bonjour " + user.name + " 👋";
-  } else {
-    welcome.textContent = "Inscris-toi ou connecte-toi";
-  }
-}
-
-document.addEventListener("DOMContentLoaded", updateWelcomeMessage);
